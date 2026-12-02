@@ -25,7 +25,6 @@ private final class PTTArticleContentTests {
 				"噓 carol:噓文內容                               10.0.0.1 07/30 11:59",
 				"→ dave:箭頭補充內容                            123.45.67.* 07/30 12:03"
 			],
-			isAnimation: false,
 			isComplete: true
 		)
 
@@ -50,7 +49,6 @@ private final class PTTArticleContentTests {
 				"推 eve:內容但時刻被殘影蓋掉",
 				"→ dave:箭頭補充內容                                      07/30 12:03"
 			],
-			isAnimation: false,
 			isComplete: true
 		)
 
@@ -68,7 +66,6 @@ private final class PTTArticleContentTests {
 			header: nil,
 			bodyLines: [],
 			commentLines: ["→ 這是內文的一行，開頭剛好是箭頭記號"],
-			isAnimation: false,
 			isComplete: true
 		)
 
@@ -90,7 +87,6 @@ private final class PTTArticleContentTests {
 				"推 bob:推文內容                                123.45.67.89 07/30 12:01",
 				"噓 carol:這則沒有位址                                    07/30 12:02"
 			],
-			isAnimation: false,
 			isComplete: true
 		)
 
@@ -113,7 +109,6 @@ private final class PTTArticleContentTests {
 			header: nil,
 			bodyLines: ["內文第1行"],
 			commentLines: [addressLike],
-			isAnimation: false,
 			isComplete: false
 		)
 		// 只有這一則時，整批判定退化成單則猜測：行尾像位址就被切出去當位址。
@@ -128,11 +123,40 @@ private final class PTTArticleContentTests {
 				addressLike,
 				"噓 carol:這則沒有位址                                    07/30 12:02"
 			],
-			isAnimation: false,
 			isComplete: true
 		)
 		// 多收到一則沒位址的，整篇就判成沒開位址欄——同一列原文的內容因此多了一截。
 		#expect(fuller.comments.map(\.sourceIP) == [nil, nil])
 		#expect(fuller.comments[0].message == "我家 IP 是 1.2.3.4")
+	}
+
+	/// 動畫結果只能經 ``PTTArticleContent/animation`` 取得，取得的值標成動畫、內容欄位皆空，
+	/// 且讀取視為完整。
+	@Test
+	private func `the animation result is marked as animation and carries no content`() {
+		let content: PTTArticleContent = .animation
+
+		#expect(content.isAnimation == true)
+		#expect(content.header == nil)
+		#expect(content.bodyLines.isEmpty)
+		#expect(content.commentLines.isEmpty)
+		#expect(content.isComplete == true)
+		#expect(content.comments.isEmpty)
+		#expect(content.unparsedCommentLineCount == 0)
+	}
+
+	/// 公開建構式一律建出非動畫結果——欄位與動畫結果完全相同（全空、完整）時也一樣，
+	/// 兩者因此不相等。
+	@Test
+	private func `the public initializer never produces an animation result`() {
+		let content: PTTArticleContent = .init(
+			header: nil,
+			bodyLines: [],
+			commentLines: [],
+			isComplete: true
+		)
+
+		#expect(content.isAnimation == false)
+		#expect(content != .animation)
 	}
 }
