@@ -102,7 +102,7 @@ extension PTTSession {
 			return nil
 		}
 		_ = try await sendKeys(declineKeys)
-		return PTTArticleContent(header: nil, bodyLines: [], commentLines: [], isAnimation: true, isComplete: true)
+		return .animation
 	}
 }
 
@@ -169,7 +169,6 @@ private struct ArticleReadState {
 			header: header,
 			bodyLines: bodyLines,
 			commentLines: commentLines,
-			isAnimation: false,
 			isComplete: !pageLimitReached && !hasGap && !stalled
 		)
 	}

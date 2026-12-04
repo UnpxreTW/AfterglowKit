@@ -28,27 +28,18 @@ public struct PTTArticleContent: Equatable, Sendable {
 
 	// MARK: Public
 
-	/// 表頭（作者／標題／時間等）；首行判不出表頭版面時為 `nil`（如精華區純文字檔）。
-	public let header: PTTArticleHeader?
-
-	/// 內文行（不含表頭、不含推文），依檔案行號由上而下排序。
-	public let bodyLines: [String]
-
-	/// 推文原始行，依檔案行號由上而下排序；未經結構化解析。
-	public let commentLines: [String]
-
-	/// 這篇是不是站方判定的可播放動畫（文字動畫／傳統動畫）。
+	/// 站方判定為可播放動畫的文章所回的結果：``isAnimation`` 為 `true`、``header`` 為 `nil`、
+	/// ``bodyLines`` 與 ``commentLines`` 皆空、``isComplete`` 為 `true`。
 	///
-	/// 為 `true` 時 ``bodyLines`` 與 ``commentLines`` 恆為空——引擎偵測到動畫 prompt
-	/// 一律答否、不進入本型別的逐頁判讀路徑，原樣位元組交由呈現層另一條路徑播放
-	/// （tap A，不在本切片範圍）。
-	public let isAnimation: Bool
-
-	/// 是否讀到文章真正的結尾（而非頁數上限用盡或行號斷洞而中止）。
-	///
-	/// `false` 時 ``bodyLines`` 與 ``commentLines`` 仍是目前收到的部分，不因不完整
-	/// 而被丟棄——呼叫端可以先用這部分、只是知道它不是全部。
-	public let isComplete: Bool
+	/// 動畫結果只能從這裡取得——公開的建構式不收 ``isAnimation``、一律建出非動畫的結果，
+	/// 所以「標成動畫卻帶著內文或推文」這種互相矛盾的值寫不出來，不必靠呼叫端小心。
+	public static let animation: PTTArticleContent = .init(
+		header: nil,
+		bodyLines: [],
+		commentLines: [],
+		isAnimation: true,
+		isComplete: true
+	)
 
 	/// 由 ``commentLines`` 判讀出的結構化推文，依**檔案行號**由上而下排序。
 	///
@@ -91,8 +82,50 @@ public struct PTTArticleContent: Equatable, Sendable {
 		commentLines.count - comments.count
 	}
 
-	/// 建立一份文章內文讀取結果。
+	/// 表頭（作者／標題／時間等）；首行判不出表頭版面時為 `nil`（如精華區純文字檔）。
+	public let header: PTTArticleHeader?
+
+	/// 內文行（不含表頭、不含推文），依檔案行號由上而下排序。
+	public let bodyLines: [String]
+
+	/// 推文原始行，依檔案行號由上而下排序；未經結構化解析。
+	public let commentLines: [String]
+
+	/// 這篇是不是站方判定的可播放動畫（文字動畫／傳統動畫）。
+	///
+	/// 為 `true` 的值只有 ``animation`` 一個，``bodyLines`` 與 ``commentLines`` 因此恆為空
+	/// ——引擎偵測到動畫 prompt 一律答否、不進入本型別的逐頁判讀路徑，原樣位元組交由呈現層
+	/// 另一條路徑播放，不經本型別。
+	public let isAnimation: Bool
+
+	/// 是否讀到文章真正的結尾（而非頁數上限用盡或行號斷洞而中止）。
+	///
+	/// `false` 時 ``bodyLines`` 與 ``commentLines`` 仍是目前收到的部分，不因不完整
+	/// 而被丟棄——呼叫端可以先用這部分、只是知道它不是全部。
+	public let isComplete: Bool
+
+	/// 建立一份非動畫文章的內文讀取結果（``isAnimation`` 為 `false`）。
+	///
+	/// 動畫文章的結果不經這裡建立，改用 ``animation``。
 	public init(
+		header: PTTArticleHeader?,
+		bodyLines: [String],
+		commentLines: [String],
+		isComplete: Bool
+	) {
+		self.init(
+			header: header,
+			bodyLines: bodyLines,
+			commentLines: commentLines,
+			isAnimation: false,
+			isComplete: isComplete
+		)
+	}
+
+	// MARK: Lifecycle
+
+	/// 逐欄指定的建構式；動畫旗標只在這裡開放，公開面只經 ``animation`` 取得動畫結果。
+	private init(
 		header: PTTArticleHeader?,
 		bodyLines: [String],
 		commentLines: [String],
