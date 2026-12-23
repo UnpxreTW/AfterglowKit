@@ -125,7 +125,8 @@ public actor PTTSession {
 	/// 讀取指定看板某一段編號區間的文章清單。
 	///
 	/// 做法是進板後跳到 `lowerIndex`，逐頁往下翻、把每頁認得出來的列收進來，直到收到
-	/// `upperIndex`、清單不再往前、或翻頁次數用盡為止。回傳的文章依編號遞增排序。
+	/// `upperIndex`、清單不再往前、翻頁次數用盡、或到了 `overallTimeout` 為止。回傳的文章依編號
+	/// 遞增排序。
 	///
 	/// 區間內沒有任何文章時回空清單——「查無」是正常結果、不是錯誤。看板本身沒有文章時
 	/// 同樣回空清單（與 ``newestIndex(ofBoard:)`` 回 `0` 是同一張畫面），但**只認第一張畫面**：
@@ -135,28 +136,43 @@ public actor PTTSession {
 	/// 起點要落在 1 到 ``maximumStartingIndex`` 之間（它會被原樣打進站方的跳號欄位）；
 	/// 終點不設上界——請求區間超過看板現有文章時，收到多少就是多少。
 	///
-	/// !!!: 收不齊時**不**靜默截斷：翻頁次數用盡、收到的編號中間出現斷洞（＝確定漏掉整頁）、
-	/// 或清單讀到一半冒出「沒有文章」的畫面時，回傳的 ``PTTArticleListing/isComplete`` 為
-	/// `false`，已收到的部分照樣附上。清單停在 `upperIndex` 之前本身不算不完整——請求區間
-	/// 超過看板現有文章時那是正確答案。
+	/// !!!: 收不齊時**不**靜默截斷：翻頁次數用盡、到了 `overallTimeout`、收到的編號中間出現斷洞
+	/// （＝確定漏掉整頁）、或清單讀到一半冒出「沒有文章」的畫面時，回傳的
+	/// ``PTTArticleListing/isComplete`` 為 `false`，已收到的部分照樣附上。清單停在 `upperIndex`
+	/// 之前本身不算不完整——請求區間超過看板現有文章時那是正確答案。
 	///
 	/// !!!: 不照上游用「游標所在列」當解析起點。上游得先往回跳一大段再跳回來，把目標編號
 	/// 頂到游標列，然後只解析游標以下——那是為了在沒有編號過濾的前提下確保拿到想要的
 	/// 那一段。我們每一列都有編號、直接按區間過濾就好，省掉一次來回跳轉，也不必依賴
 	/// 「游標一定看得到」這個在畫面殘影下不見得成立的前提。
+	///
+	/// - Important: `overallTimeout` 只在兩次取畫面之間檢查，不打斷進行中的那一次等待，
+	///   所以實際耗時可能超出上限，最多超出一次等待的時間（含其中的自動應答與退避）。
+	///   到了上限就停止翻頁，已收到的部分照樣附上、標成不完整，與翻頁次數用盡的收場相同；
+	///   進行中的那一次等待若自己逾時，仍照原樣丟 ``PTTSessionError/timedOut``。
+	///
+	/// - Parameters:
+	///   - board: 看板名稱。
+	///   - lowerIndex: 區間起點編號（含）。
+	///   - upperIndex: 區間終點編號（含）。
+	///   - overallTimeout: 整次讀取的時間上限，從進板前起算；`nil`（預設）表示不設上限，
+	///     只受翻頁次數與單次等待的上限約束。
 	public func articles(
 		inBoard board: String,
 		from lowerIndex: Int,
-		through upperIndex: Int
+		through upperIndex: Int,
+		overallTimeout: Duration? = nil
 	) async throws -> PTTArticleListing {
 		try beginOperation()
 		defer { endOperation() }
 		guard lowerIndex >= 1, lowerIndex <= Self.maximumStartingIndex, lowerIndex <= upperIndex else {
 			throw PTTSessionError.invalidIndexRange
 		}
+		// 起點取在進板之前：進板那一次等待也算在整體上限內。
+		let overallDeadline: ContinuousClock.Instant? = overallTimeout.map { clock.now() + $0 }
 		try await goToBoard(board)
 		var collected: [Int: PTTArticleSummary] = [:]
-		// 迴圈是走到清單盡頭才停的，還是翻頁次數先用完——兩者的結果長得一樣，只有這裡分得出來。
+		// 迴圈是走到清單盡頭才停的，還是翻頁次數或整體上限先用完——結果長得一樣，只有這裡分得出來。
 		var reachedListingEnd = false
 		// !!!: 「這一頁有沒有往前」要看**所有**判讀出來的編號，不能只看已收進區間內的那些。
 		// 只比對 `collected` 的話，一頁全落在區間外時每輪都會判成「有進展」，畫面卡住也照翻到上限。
@@ -167,8 +183,9 @@ public actor PTTSession {
 		var pages = 0
 		// 「這是第幾張畫面」與 `pages` 不是同一件事：判讀失敗與停滯都會再取一張畫面、卻不推進 `pages`。
 		var screens: Int = 0
-		// 迴圈的界在三個計數器上：翻頁到上限、判讀連敗到上限（丟錯）、停滯連續到上限（收手）。
-		while pages < Self.maximumListingPages {
+		// 迴圈的界在三個計數器上：翻頁到上限、判讀連敗到上限（丟錯）、停滯連續到上限（收手）；
+		// 呼叫端有給整體上限時，時間到也收手，走的是與翻頁到上限同一條「沒讀到底」的路。
+		while pages < Self.maximumListingPages, !hasPassed(overallDeadline) {
 			let target: PTTScreenTarget = try await performSend(
 				keys,
 				awaiting: [PTTTargetTable.emptyBoard, PTTTargetTable.inBoard],
@@ -350,6 +367,12 @@ public actor PTTSession {
 	) -> PTTArticleListing {
 		let articles: [PTTArticleSummary] = collected.values.sorted { $0.index < $1.index }
 		return .init(articles: articles, isComplete: reachedEnd && isContiguous(articles))
+	}
+
+	/// 是否已經到了整體上限；沒有設上限（`nil`）時恆為否。
+	private func hasPassed(_ deadline: ContinuousClock.Instant?) -> Bool {
+		guard let deadline else { return false }
+		return clock.now() >= deadline
 	}
 
 	/// 啟動快照流的消費（冪等）。
