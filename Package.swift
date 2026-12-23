@@ -1,12 +1,12 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
 
 let package = Package(
 	name: "AfterglowKit",
 	platforms: [
-		.iOS(.v17),
-		.macOS(.v15),
+		.iOS(.v26),
+		.macOS(.v26),
 	],
 	products: [
 		.library(name: "PTTBig5Codec", targets: ["PTTBig5Codec"]),

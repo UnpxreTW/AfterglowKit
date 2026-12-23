@@ -1,7 +1,7 @@
 # AfterglowKit
 
 Afterglow（跨 Apple 平台原生 PTT client）的引擎套件。
-支援 iOS / iPadOS 17+、macOS 15+。
+支援 iOS / iPadOS 26+、macOS 26+。
 
 > ⚠️ 狀態：Early WIP — 實作尚未合入主幹，暫不可用。
 
