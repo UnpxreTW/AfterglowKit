@@ -9,7 +9,7 @@
 @testable import PTTSession
 import Testing
 
-/// ``PTTSession/articles(inBoard:from:through:)`` 起點上界驗證。
+/// ``PTTSession/articles(inBoard:from:through:overallTimeout:)`` 起點上界驗證。
 ///
 /// 上界的依據是站方印編號的那七格欄位（見 ``PTTSession/maximumStartingIndex``）：超過位數的
 /// 起點送出去也讀不回來，所以在入口就擋。終點不設上界，兩則各釘一側。

@@ -9,7 +9,7 @@
 @testable import PTTSession
 import Testing
 
-/// ``PTTSession/articles(inBoard:from:through:)`` 驗證：跳號、翻頁、區間過濾、收斂條件、判讀重試。
+/// ``PTTSession/articles(inBoard:from:through:overallTimeout:)`` 驗證：跳號、翻頁、區間過濾、收斂條件、判讀重試。
 ///
 /// 全程餵假快照與假 sink、注入假時鐘，不對外連線、不等真實時間。
 private final class PTTSessionListingTests {
