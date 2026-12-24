@@ -1,0 +1,185 @@
+//
+//  AfterglowKit
+//
+//  Copyright © 2026 Unpxre (GitHub: UnpxreTW)
+//  Licensed under the Apache License 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+
+import PTTBig5Codec
+import PTTConnection
+
+// MARK: - PTTEngine
+
+/// 對外的引擎入口：把連線與轉碼接成一條管線，呼叫端只面對解碼後的輸出與原樣的輸入。
+///
+/// 輸出是給終端機看的位元組流：Big5-UAO 已轉成 UTF-8、ANSI 控制序列的內容不變，
+/// 可以直接寫進終端機。輸入則是站方收的位元組，本型別不轉碼。
+///
+/// 一個引擎對應一條連線、只用一次：結束後要重新連線請建立新的引擎。同一個行程裡的引擎
+/// 共用連線配額與登入頻率限制，所以重建引擎不會繞過重新登入的最短間隔。
+///
+/// - Important: 用完要呼叫 ``close()``。連線不會因為引擎被釋放而關閉，會繼續佔用配額。
+public actor PTTEngine {
+
+	// MARK: Public
+
+	/// 解碼後的輸出（UTF-8 與 ANSI 控制序列），依站方送出的順序；夾在一個 Big5 字中間的
+	/// 顏色序列例外，會移到該字之後。站方開頭送的 HTTP 前導已剝除。
+	///
+	/// 一個字不會被切在兩段之間。連線結束或呼叫 ``close()`` 之後，這條流跟著結束。
+	///
+	/// - Important: 只支援一個讀取者；兩處同時讀會各拿到一部分。讀取的 task 被取消後
+	///   這條流就不能再讀，但連線仍在，不再需要時照樣要呼叫 ``close()``。
+	public nonisolated let decoded: AsyncStream<[UInt8]>
+
+	/// 連線並開始輸出。
+	///
+	/// 需要時會先等到登入頻率限制放行。連線失敗時丟出連線層的錯誤，引擎回到未連線、可以再試。
+	public func connect() async throws {
+		switch phase {
+		case .idle:
+			break
+		case .connecting, .connected:
+			throw PTTEngineError.alreadyConnected
+		case .closed:
+			throw PTTEngineError.closed
+		}
+		let attempt: Task<PTTConnection, any Error> = .init { [connections, role] in
+			try await connections.connect(role: role)
+		}
+		phase = .connecting(attempt)
+		let result: Result<PTTConnection, any Error> = await withTaskCancellationHandler {
+			await attempt.result
+		} onCancel: {
+			attempt.cancel()
+		}
+		// 等待期間可能已被關閉：取消來不及攔下的連線沒有人會用，當場關掉、不留著佔配額。
+		guard case .connecting = phase else {
+			if case let .success(connection) = result { await connection.close() }
+			throw PTTEngineError.closed
+		}
+		switch result {
+		case let .success(connection):
+			phase = .connected(connection)
+			Task { await self.forward(connection) }
+		case let .failure(error):
+			phase = .idle
+			throw error
+		}
+	}
+
+	/// 送出站方收的位元組（按鍵與 Big5-UAO 文字），原樣上行。
+	public func sendRaw(_ bytes: [UInt8]) async throws {
+		switch phase {
+		case .idle, .connecting:
+			throw PTTEngineError.notConnected
+		case .closed:
+			throw PTTEngineError.closed
+		case let .connected(connection):
+			do {
+				try await connection.send(bytes)
+			} catch PTTConnectionError.connectionClosed {
+				// 連線層先一步得知斷線：對呼叫端與「引擎已結束」是同一件事。
+				throw PTTEngineError.closed
+			} catch {
+				// 送到一半引擎結束了：底層丟什麼錯都是關閉造成的。
+				if case .closed = phase { throw PTTEngineError.closed }
+				throw error
+			}
+		}
+	}
+
+	/// 關閉連線並結束輸出；可重複呼叫。還在等待連線時會取消等待。
+	public func close() async {
+		let previous: Phase = phase
+		phase = .closed
+		switch previous {
+		case .idle:
+			output.finish()
+		case let .connecting(attempt):
+			attempt.cancel()
+			output.finish()
+		case let .connected(connection):
+			await connection.close() // 輸出由轉送迴圈在讀完剩餘資料後結束
+		case .closed:
+			break // 先前那次關閉或轉送迴圈會結束輸出；這裡搶先結束會截掉還沒轉送的資料
+		}
+	}
+
+	/// 建立引擎，尚未連線。
+	///
+	/// 配額已滿時再連線，會關掉同一個行程裡最久沒有流量的那條連線來讓位。
+	///
+	/// - Parameter deviceIdentifier: 區分裝置的識別字串。
+	public init(deviceIdentifier: String) {
+		self.init(deviceIdentifier: deviceIdentifier, connections: Self.sharedConnections)
+	}
+
+	// MARK: Lifecycle
+
+	/// 以指定的連線引擎建立（測試注入假傳輸用）。
+	///
+	/// - Parameters:
+	///   - deviceIdentifier: 區分裝置的識別字串。
+	///   - connections: 負責配額與登入頻率限制的連線引擎。
+	internal init(deviceIdentifier: String, connections: PTTConnectionEngine) {
+		self.role = .foreground(deviceIdentifier: deviceIdentifier)
+		self.connections = connections
+		(self.decoded, self.output) = AsyncStream.makeStream(of: [UInt8].self)
+	}
+
+	// MARK: Private
+
+	/// 引擎所處階段；只往前走，唯一的回頭是連線失敗後由連線中回到未連線。
+	private enum Phase {
+
+		/// 尚未連線。
+		case idle
+
+		/// 等待連線完成；帶著連線工作，關閉時才取消得了。
+		case connecting(Task<PTTConnection, any Error>)
+
+		/// 已連上。
+		case connected(PTTConnection)
+
+		/// 已結束。
+		case closed
+	}
+
+	/// 整個行程共用的連線引擎：配額與登入頻率以帳號計，各引擎自備一份就管不住。
+	private static let sharedConnections: PTTConnectionEngine = .init()
+
+	/// 負責配額與登入頻率限制的連線引擎。
+	private let connections: PTTConnectionEngine
+
+	/// 本連線在配額仲裁中的角色。
+	private let role: PTTConnectionRole
+
+	/// ``decoded`` 的寫入端。
+	private let output: AsyncStream<[UInt8]>.Continuation
+
+	/// 目前階段。
+	private var phase: Phase = .idle
+
+	/// 轉送迴圈：讀到連線結束為止，逐段轉碼後輸出。
+	private func forward(_ connection: PTTConnection) async {
+		var transcoder: StreamTranscoder = .init()
+		do {
+			for try await chunk in connection.inbound {
+				emit(transcoder.feed(chunk))
+			}
+		} catch {
+			// 連線層把失敗記在連線狀態裡、讀流只會正常結束；真的丟錯時也同樣收尾。
+		}
+		emit(transcoder.finish())
+		phase = .closed // 先改階段再結束輸出：讀到流結束的呼叫端，接著送資料一定得到「已結束」
+		output.finish()
+	}
+
+	/// 輸出一段轉碼結果；整段都還在等後續位元組時沒有東西可送，不送空段。
+	private func emit(_ tokens: [PTTByte]) {
+		guard !tokens.isEmpty else { return }
+		output.yield(tokens.serializeUTF8())
+	}
+}

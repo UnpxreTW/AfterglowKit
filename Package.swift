@@ -9,6 +9,7 @@ let package = Package(
 		.macOS(.v26),
 	],
 	products: [
+		.library(name: "AfterglowKit", targets: ["AfterglowKit"]),
 		.library(name: "PTTBig5Codec", targets: ["PTTBig5Codec"]),
 		.library(name: "PTTConnection", targets: ["PTTConnection"]),
 		.library(name: "PTTTerminal", targets: ["PTTTerminal"]),
@@ -67,10 +68,25 @@ let package = Package(
 				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
 			]
 		),
+		// 對外的引擎入口：組裝連線與轉碼，對外只給解碼後的輸出與原樣的輸入。
+		.target(
+			name: "AfterglowKit",
+			dependencies: ["PTTBig5Codec", "PTTConnection"],
+			plugins: [
+				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
+			]
+		),
 		// dev-time 資料 / 表產生器。
 		.executableTarget(
 			name: "afterglowdata",
 			dependencies: ["PTTBig5Codec"],
+			plugins: [
+				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
+			]
+		),
+		.testTarget(
+			name: "AfterglowKitTests",
+			dependencies: ["AfterglowKit", "PTTConnection"],
 			plugins: [
 				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
 			]
