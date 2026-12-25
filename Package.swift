@@ -68,10 +68,10 @@ let package = Package(
 				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
 			]
 		),
-		// 對外的引擎入口：組裝連線與轉碼，對外只給解碼後的輸出與原樣的輸入。
+		// 對外的引擎入口：組裝連線與轉碼，對外給解碼後的輸出，輸入收按鍵或原始位元組。
 		.target(
 			name: "AfterglowKit",
-			dependencies: ["PTTBig5Codec", "PTTConnection"],
+			dependencies: ["PTTBig5Codec", "PTTConnection", "PTTSession"],
 			plugins: [
 				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
 			]
@@ -86,7 +86,7 @@ let package = Package(
 		),
 		.testTarget(
 			name: "AfterglowKitTests",
-			dependencies: ["AfterglowKit", "PTTConnection"],
+			dependencies: ["AfterglowKit", "PTTBig5Codec", "PTTConnection", "PTTSession"],
 			plugins: [
 				.plugin(name: "SwiftStyleLint", package: "SwiftStyleKit"),
 			]

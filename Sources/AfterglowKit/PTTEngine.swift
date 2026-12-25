@@ -8,13 +8,15 @@
 
 import PTTBig5Codec
 import PTTConnection
+import PTTSession
 
 // MARK: - PTTEngine
 
-/// 對外的引擎入口：把連線與轉碼接成一條管線，呼叫端只面對解碼後的輸出與原樣的輸入。
+/// 對外的引擎入口：把連線與轉碼接成一條管線，呼叫端只面對解碼後的輸出，以及按鍵或原始位元組的輸入。
 ///
 /// 輸出是給終端機看的位元組流：Big5-UAO 已轉成 UTF-8、ANSI 控制序列的內容不變，
-/// 可以直接寫進終端機。輸入則是站方收的位元組，本型別不轉碼。
+/// 可以直接寫進終端機。輸入有兩種：``send(_:)`` 收按鍵與文字、負責轉碼；
+/// ``sendRaw(_:)`` 收原始位元組、原樣送出。
 ///
 /// 一個引擎對應一條連線、只用一次：結束後要重新連線請建立新的引擎。同一個行程裡的引擎
 /// 共用連線配額與登入頻率限制，所以重建引擎不會繞過重新登入的最短間隔。
@@ -67,6 +69,15 @@ public actor PTTEngine {
 			phase = .idle
 			throw error
 		}
+	}
+
+	/// 送出一串按鍵；文字轉成 Big5-UAO，其餘按鍵送固定的控制序列。
+	///
+	/// 整串轉好才一次送出。有字沒有可逆的對應時丟 `UAOEncodingError`，整串都不送，
+	/// 站方不會只收到前半段。文字裡的控制字元（例如 CR）原樣送出。
+	public func send(_ keys: [PTTKey]) async throws {
+		let bytes: [UInt8] = try keys.flatMap { try $0.encoded() }
+		try await sendRaw(bytes)
 	}
 
 	/// 送出站方收的位元組（按鍵與 Big5-UAO 文字），原樣上行。
