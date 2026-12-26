@@ -52,18 +52,23 @@ public actor PTTTerminal {
 	public nonisolated let screenDidChange: AsyncStream<Void>
 
 	/// host 端查詢觸發的回覆位元組流（例如 DSR／CPR 這類終端會自動回應的查詢）。
-	/// 呼叫端（未來 Session／Connection 組裝層）需接上、把這些位元組送回 SSH 連線，
+	/// 呼叫端需接上、把這些位元組送回 SSH 連線，
 	/// 否則送出這類查詢的 host 端會等不到回應——``TerminalOutboundBridge`` 的 `send`
 	/// 是 SwiftTerm delegate 協定內唯一沒有預設實作的方法，代表這條路徑必定會被使用。
 	public nonisolated let outbound: AsyncStream<[UInt8]>
 
 	/// 餵一段已解碼的 UTF-8 + ANSI 位元組（``Sequence/serializeUTF8()`` 的輸出，見 `PTTBig5Codec`）。
 	/// 可任意切割、跨呼叫的 escape／寬字元狀態由 SwiftTerm 內部 buffer 持有。
-	public func feed(_ bytes: [UInt8]) {
+	///
+	/// - Returns: 這一段有沒有更新到畫面；``screenDidChange`` 在同樣的條件下發出通知。
+	///   定位游標的 `ESC[列;欄H` 也算；只收到回到行首的 `\r`，或只改文字屬性（顏色、粗體），都不算。
+	@discardableResult
+	public func feed(_ bytes: [UInt8]) -> Bool {
 		terminal.feed(byteArray: bytes)
-		guard terminal.getUpdateRange() != nil else { return }
+		guard terminal.getUpdateRange() != nil else { return false }
 		terminal.clearUpdateRange()
 		screenChangeContinuation.yield()
+		return true
 	}
 
 	/// 建立一顆全新的 headless 終端（初始狀態：空白畫面、游標在 (0, 0)、可見）。
