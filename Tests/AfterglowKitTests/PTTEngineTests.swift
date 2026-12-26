@@ -8,7 +8,9 @@
 
 @testable import AfterglowKit
 import Foundation
+import PTTBig5Codec
 import PTTConnection
+import PTTSession
 import Synchronization
 import Testing
 
@@ -65,6 +67,30 @@ private final class PTTEngineTests {
 		try await engine.connect()
 		try await engine.sendRaw([0xB3, 0x5C, 0x0D])
 		#expect(transport.sentPayloads == [[0xB3, 0x5C, 0x0D]])
+		await engine.close()
+	}
+
+	/// 文字轉成 Big5-UAO、控制鍵取固定序列，整串併成一次送出。
+	@Test(.timeLimit(.minutes(1)))
+	private func `keys are encoded and sent together`() async throws {
+		let transport: FakeTransport = .init()
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		try await engine.send([.text("s許"), .enter, .arrowLeft])
+		#expect(transport.sentPayloads == [[0x73, 0xB3, 0x5C, 0x0D, 0x1B, 0x4F, 0x44]])
+		await engine.close()
+	}
+
+	/// 後面的文字轉不了時，前面已經轉好的按鍵也不送。
+	@Test(.timeLimit(.minutes(1)))
+	private func `unencodable text sends nothing`() async throws {
+		let transport: FakeTransport = .init()
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		await #expect(throws: UAOEncodingError.unencodable("\u{1F600}")) {
+			try await engine.send([.text("s"), .enter, .text("\u{1F600}")])
+		}
+		#expect(transport.sentPayloads.isEmpty)
 		await engine.close()
 	}
 

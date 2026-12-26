@@ -11,7 +11,7 @@
 /// `static let` 在 Swift 為執行緒安全的一次性初始化、`UAODecodeTable` / `UAOEncodeTable`
 /// 皆為 `Sendable`，因此於 Swift 6 strict concurrency 下安全。
 /// 解碼：以 Big5 碼 `(lead << 8) | trail` 查 ``decode``。
-/// 編碼：Unicode scalar → Big5-UAO，見 ``encode(_:mode:)``。
+/// 編碼：單一 Unicode scalar 見 ``encode(_:mode:)``，整段文字見 ``encode(_:)``。
 ///
 /// - Note: 公開 symbol 命名（`UAO` / `decode` / `encode`）為工作名，命名定案前可調整。
 public enum UAO {
@@ -38,5 +38,28 @@ public enum UAO {
 			return decode.lookup(raw) == scalar ? raw : nil
 		}
 		return raw
+	}
+
+	/// 編碼整段文字：ASCII（含控制字元）原樣一個位元組，其餘逐字查表、各兩個位元組。
+	///
+	/// 只收可逆的對應，不做近似替代：否則站方收到的字會與輸入不同，而呼叫端無從得知。
+	///
+	/// - Throws: ``UAOEncodingError/unencodable(_:)``，帶著第一個沒有對應的字。
+	public static func encode(_ text: String) throws -> [UInt8] {
+		var bytes: [UInt8] = []
+		bytes.reserveCapacity(text.utf8.count)
+		for scalar in text.unicodeScalars {
+			if scalar.isASCII {
+				bytes.append(UInt8(scalar.value))
+				continue
+			}
+			guard
+				let codeUnit: UInt16 = .init(exactly: scalar.value),
+				let pair: UInt16 = encode(codeUnit, mode: .strict)
+			else { throw UAOEncodingError.unencodable(scalar) }
+			bytes.append(UInt8(pair >> 8))
+			bytes.append(UInt8(pair & 0xFF))
+		}
+		return bytes
 	}
 }
