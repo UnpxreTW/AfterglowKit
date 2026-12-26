@@ -102,6 +102,17 @@ private final class PTTTerminalTests {
 		#expect(received != nil)
 	}
 
+	/// ``PTTTerminal/feed(_:)`` 回報這一段有沒有更新到畫面：寫字與定位游標算，
+	/// 只回到行首或只改文字屬性不算。
+	@Test
+	private func `feed reports whether the screen changed`() async {
+		let terminal: PTTTerminal = .init()
+		#expect(await terminal.feed(Array("A".utf8)))
+		#expect(await terminal.feed(Array("\r".utf8)) == false)
+		#expect(await terminal.feed(Array("\u{1B}[2;3H".utf8)))
+		#expect(await terminal.feed(Array("\u{1B}[1m".utf8)) == false)
+	}
+
 	/// 游標可見性隨 `ESC[?25l`（隱藏）／`ESC[?25h`（顯示）切換。
 	@Test
 	private func `cursor visibility follows show and hide escape sequences`() async {
