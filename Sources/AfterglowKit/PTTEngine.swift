@@ -218,7 +218,7 @@ public actor PTTEngine {
 		await emit(transcoder.finish())
 		phase = .closed // 先改階段再結束輸出：讀到流結束的呼叫端，接著送資料一定得到「已結束」
 		output.finish()
-		screen?.finish()
+		await screen?.finish()
 	}
 
 	/// 輸出一段轉碼結果；整段都還在等後續位元組時沒有東西可送，不送空段。
@@ -226,11 +226,10 @@ public actor PTTEngine {
 	/// 維護畫面時只畫上去、不寫進 ``decoded``：那時沒有人讀它，寫進去會一直積在記憶體裡。
 	private func emit(_ tokens: [PTTByte]) async {
 		guard !tokens.isEmpty else { return }
-		let bytes: [UInt8] = tokens.serializeUTF8()
 		if let screen {
-			await screen.feed(bytes)
+			await screen.feed(tokens)
 		} else {
-			output.yield(bytes)
+			output.yield(tokens.serializeUTF8())
 		}
 	}
 }

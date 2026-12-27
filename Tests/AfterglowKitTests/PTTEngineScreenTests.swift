@@ -74,6 +74,90 @@ private final class PTTEngineScreenTests {
 		await engine.close()
 	}
 
+	/// 框住的更新分段到時，整框畫完才算回應：途中的畫面有新頁的開頭與舊頁的結尾，不能交出去。
+	/// 結尾標記被切成兩段、最後一段不更新畫面時，也照樣交出。
+	@Test(.timeLimit(.minutes(1)))
+	private func `framed redraw is answered only when complete`() async throws {
+		let transport: FakeTransport = .init()
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		let session: PTTSession = try #require(await engine.session)
+		transport.emit(Array("OLD\r\nFOOTER 1".utf8))
+		try await session.waitFor([Self.target("FOOTER 1")], timeout: .seconds(30))
+		let footer: PTTScreenTarget = Self.target("FOOTER")
+		let answer: Task<[String], any Error> = .init {
+			try await session.send([.pageForward], awaiting: [footer], timeout: .seconds(30))
+			let screen: PTTScreen = try #require(await session.currentScreen)
+			return Array(PTTScreenText.lines(of: screen).prefix(2))
+		}
+		await transport.sendStarted.wait()
+		for piece in ["\u{1B}[?2026h\u{1B}[HNEW", "\r\nFOOTER 2\u{1B}[?20", "26l"] {
+			transport.emit(Array(piece.utf8))
+			// 每段之間留時間給 Session 看畫面：途中交出的快照會在這裡被當成回應。
+			try await Task.sleep(for: .milliseconds(200))
+		}
+		#expect(try await answer.value == ["NEW", "FOOTER 2"])
+		await engine.close()
+	}
+
+	/// 整頁重繪後內容與原本相同，仍算站方的回應；讀到最後一頁就是靠這樣認出來的。
+	@Test(.timeLimit(.minutes(1)))
+	private func `identical framed redraw is still an answer`() async throws {
+		let page: [UInt8] = Array("\u{1B}[?2026h\u{1B}[H\u{1B}[2JLAST\u{1B}[?2026l".utf8)
+		let transport: FakeTransport = .init(response: page)
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		let session: PTTSession = try #require(await engine.session)
+		transport.emit(page)
+		try await session.waitFor([Self.target("LAST")], timeout: .seconds(30))
+		try await session.send([.pageForward], awaiting: [Self.target("LAST")], timeout: .seconds(30))
+		await engine.close()
+	}
+
+	/// 一框畫到一半就斷線時，半張畫面不交出去，留著的是上一張完整的畫面；
+	/// 兩框的交界落在同一段裡時，前一框照樣交出。
+	@Test(.timeLimit(.minutes(1)))
+	private func `unfinished frame is dropped on disconnect`() async throws {
+		let transport: FakeTransport = .init()
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		let session: PTTSession = try #require(await engine.session)
+		transport.emit(Array("\u{1B}[?2026h\u{1B}[HWHOLE\u{1B}[?2026l\u{1B}[?2026h\u{1B}[HHALF".utf8))
+		try await session.waitFor([Self.target("WHOLE")], timeout: .seconds(30))
+		transport.endStream()
+		await #expect(throws: PTTSessionError.screenStreamEnded) {
+			try await session.waitFor([Self.target("HALF")], timeout: .seconds(30))
+		}
+		let screen: PTTScreen = try #require(await session.currentScreen)
+		#expect(PTTScreenText.lines(of: screen).first == "WHOLE")
+	}
+
+	/// 沒有框住的更新與下一框的開頭落在同一段裡時，不會被那一框扣住。
+	@Test(.timeLimit(.minutes(1)))
+	private func `unframed update before a frame is kept`() async throws {
+		let transport: FakeTransport = .init()
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		let session: PTTSession = try #require(await engine.session)
+		transport.emit(Array("BYE\u{1B}[?2026h\u{1B}[HHALF".utf8))
+		transport.endStream()
+		try await session.waitFor([Self.target("BYE")], timeout: .seconds(30))
+		let screen: PTTScreen = try #require(await session.currentScreen)
+		#expect(PTTScreenText.lines(of: screen).first == "BYE")
+	}
+
+	/// 標記不會餵給終端機：框內詢問同步輸出的狀態，終端機回答的是關閉（`2`）。
+	@Test(.timeLimit(.minutes(1)))
+	private func `frame markers are kept from the terminal`() async throws {
+		let transport: FakeTransport = .init()
+		let engine: PTTEngine = Self.makeEngine(transport: transport)
+		try await engine.connect()
+		transport.emit(Array("\u{1B}[?2026h\u{1B}[?2026$p".utf8))
+		await transport.sendStarted.wait()
+		#expect(transport.sentPayloads == [Array("\u{1B}[?2026;2$y".utf8)])
+		await engine.close()
+	}
+
 	/// 站方查詢游標位置時，由引擎的終端機回覆。
 	@Test(.timeLimit(.minutes(1)))
 	private func `terminal query is answered`() async throws {
