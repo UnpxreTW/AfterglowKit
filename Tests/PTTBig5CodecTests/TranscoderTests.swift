@@ -69,6 +69,19 @@ private final class TranscoderTests {
 		#expect(transcoder.feed([0x6D, 0x41]) == [.escape([0x1B, 0x5B, 0x31, 0x6D]), .ascii(0x41)])
 	}
 
+	/// OSC 以 `ESC \` 收尾時就地結束，不把後面的序列一起吞進來：站方的連結序列用這種結尾，
+	/// 後面緊接的查詢與畫面更新標記都要各自成為 token。
+	@Test
+	private func `osc ends at string terminator`() {
+		var transcoder: StreamTranscoder = .init(target: .bbs)
+		let link: [UInt8] = Array("\u{1B}]8;;\u{1B}\\".utf8)
+		let query: [UInt8] = Array("\u{1B}[6n".utf8)
+		#expect(transcoder.feed(link + query) == [.escape(link), .escape(query)])
+		// 結尾的兩個位元組被切在兩段之間也一樣。
+		#expect(transcoder.feed(Array(link.dropLast())) == [])
+		#expect(transcoder.feed([0x5C, 0x41]) == [.escape(link), .ascii(0x41)])
+	}
+
 	/// ① + ③ 合擊：pending lead 跨 escape 又跨 chunk 邊界都持有到 trail 到齊。
 	@Test
 	private func `case 3 pending lead held across escape and chunk`() {

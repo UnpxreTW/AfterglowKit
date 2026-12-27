@@ -131,8 +131,8 @@ public struct StreamTranscoder: Sendable {
 			return (0x40 ... 0x7E).contains(final)
 		case 0x4F: // SS3：ESC O <one>
 			return buffer.count >= 3
-		case 0x5D: // OSC：ESC ] … BEL
-			return buffer.last == 0x07
+		case 0x5D: // OSC：ESC ] … BEL 或 ESC \（站方的連結序列以後者收尾）
+			return buffer.last == 0x07 || buffer.suffix(2) == [0x1B, 0x5C]
 		default: // 兩 byte escape（ESC c / ESC 7 …）
 			return true
 		}
