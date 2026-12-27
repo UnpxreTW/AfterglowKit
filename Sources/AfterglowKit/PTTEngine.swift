@@ -64,6 +64,7 @@ public actor PTTEngine {
 		switch result {
 		case let .success(connection):
 			phase = .connected(connection)
+			if tracksScreen { screen = makeScreenPipeline() }
 			Task { await self.forward(connection) }
 		case let .failure(error):
 			phase = .idle
@@ -134,11 +135,19 @@ public actor PTTEngine {
 	/// - Parameters:
 	///   - deviceIdentifier: 區分裝置的識別字串。
 	///   - connections: 負責配額與登入頻率限制的連線引擎。
-	internal init(deviceIdentifier: String, connections: PTTConnectionEngine) {
+	///   - tracksScreen: 連上後要不要由引擎維護畫面並提供 ``session``。開啟時解碼後的輸出改畫進
+	///     引擎自己的終端機，站方對終端機的查詢也由引擎回覆；``decoded`` 不會有內容，連線結束時照樣結束。
+	internal init(deviceIdentifier: String, connections: PTTConnectionEngine, tracksScreen: Bool = false) {
 		self.role = .foreground(deviceIdentifier: deviceIdentifier)
 		self.connections = connections
+		self.tracksScreen = tracksScreen
 		(self.decoded, self.output) = AsyncStream.makeStream(of: [UInt8].self)
 	}
+
+	// MARK: Internal
+
+	/// 操作站方畫面的 Session；還沒連上，或引擎沒有維護畫面時為 `nil`。
+	internal var session: PTTSession? { screen?.session }
 
 	// MARK: Private
 
@@ -167,30 +176,61 @@ public actor PTTEngine {
 	/// 本連線在配額仲裁中的角色。
 	private let role: PTTConnectionRole
 
+	/// 連上後要不要維護畫面。
+	private let tracksScreen: Bool
+
 	/// ``decoded`` 的寫入端。
 	private let output: AsyncStream<[UInt8]>.Continuation
 
 	/// 目前階段。
 	private var phase: Phase = .idle
 
+	/// 畫面側的管線；連上時建立，不維護畫面時一直是 `nil`。
+	private var screen: ScreenPipeline?
+
+	/// 組出畫面側的管線，送鍵與終端機的回覆都經由本引擎送出。
+	///
+	/// 兩個出口都弱參照引擎：引擎持有管線，強參照會讓兩邊互相留住。
+	private func makeScreenPipeline() -> ScreenPipeline {
+		.init(
+			keySink: .init { [weak self] keys in
+				guard let self else { throw PTTEngineError.closed }
+				try await send(keys)
+			},
+			reply: { [weak self] bytes in
+				// 沒有呼叫端可以接這個錯誤；連線若已結束，由轉送迴圈收尾。
+				try? await self?.sendRaw(bytes)
+			}
+		)
+	}
+
 	/// 轉送迴圈：讀到連線結束為止，逐段轉碼後輸出。
 	private func forward(_ connection: PTTConnection) async {
 		var transcoder: StreamTranscoder = .init()
+		await screen?.start()
 		do {
 			for try await chunk in connection.inbound {
-				emit(transcoder.feed(chunk))
+				await emit(transcoder.feed(chunk))
 			}
 		} catch {
 			// 連線層把失敗記在連線狀態裡、讀流只會正常結束；真的丟錯時也同樣收尾。
 		}
-		emit(transcoder.finish())
+		await emit(transcoder.finish())
 		phase = .closed // 先改階段再結束輸出：讀到流結束的呼叫端，接著送資料一定得到「已結束」
 		output.finish()
+		screen?.finish()
 	}
 
 	/// 輸出一段轉碼結果；整段都還在等後續位元組時沒有東西可送，不送空段。
-	private func emit(_ tokens: [PTTByte]) {
+	///
+	/// 維護畫面時只畫上去、不寫進 ``decoded``：那時沒有人讀它，寫進去會一直積在記憶體裡。
+	private func emit(_ tokens: [PTTByte]) async {
 		guard !tokens.isEmpty else { return }
-		output.yield(tokens.serializeUTF8())
+		let bytes: [UInt8] = tokens.serializeUTF8()
+		if let screen {
+			await screen.feed(bytes)
+		} else {
+			output.yield(bytes)
+		}
 	}
 }

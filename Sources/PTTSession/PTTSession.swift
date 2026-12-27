@@ -277,6 +277,27 @@ public actor PTTSession {
 		isClosed = true
 	}
 
+	// MARK: Package
+
+	/// 啟動快照流的消費（冪等）。
+	///
+	/// 非 `private`：組裝層要在餵第一張畫面之前呼叫。等第一個操作才開始讀的話，流上積著的
+	/// 舊畫面會在送鍵之後才被收下，誤認成那次送鍵的回應。
+	///
+	/// !!!: 用 `Task.detached` 而非繼承隔離的 `Task`——繼承隔離時整個 `for await`
+	/// 迴圈都算在本 actor 上，讀流與處理流交錯在同一個隔離域裡，反而更難看出
+	/// 哪些狀態變更是原子的。分離後只有 ``ingest(_:)`` 這一步跳回 actor，邊界清楚。
+	package func startPump() throws {
+		guard !isClosed else { throw PTTSessionError.closed }
+		guard pump == nil else { return }
+		pump = Task.detached { [screens] in
+			for await screen in screens {
+				await self.ingest(screen)
+			}
+			await self.markStreamFinished()
+		}
+	}
+
 	/// 建立 Session。
 	///
 	/// - Parameters:
@@ -373,22 +394,6 @@ public actor PTTSession {
 	private func hasPassed(_ deadline: ContinuousClock.Instant?) -> Bool {
 		guard let deadline else { return false }
 		return clock.now() >= deadline
-	}
-
-	/// 啟動快照流的消費（冪等）。
-	///
-	/// !!!: 用 `Task.detached` 而非繼承隔離的 `Task`——繼承隔離時整個 `for await`
-	/// 迴圈都算在本 actor 上，讀流與處理流交錯在同一個隔離域裡，反而更難看出
-	/// 哪些狀態變更是原子的。分離後只有 ``ingest(_:)`` 這一步跳回 actor，邊界清楚。
-	private func startPump() throws {
-		guard !isClosed else { throw PTTSessionError.closed }
-		guard pump == nil else { return }
-		pump = Task.detached { [screens] in
-			for await screen in screens {
-				await self.ingest(screen)
-			}
-			await self.markStreamFinished()
-		}
 	}
 
 	/// 收下一張新快照。
