@@ -10,10 +10,11 @@
 
 /// 在 raw Big5 + ANSI 下行流中偵測「刪除重複登入連線」的 `[Y/n]` prompt。
 ///
-/// 同帳號已有 ≥3 條連線時，登入流程會出現
+/// 同帳號已有其他連線時，登入流程會出現
 /// 「您想刪除其他重複登入的連線嗎？[Y/n]」（mbbsd `multi_user_check()`、
-/// prompt 前後帶 0–1s / 0–5s 隨機延遲）。錨定尾端 ASCII `[Y/n]`——
-/// 中文前綴可能隨站方改版微調，`[Y/n]` 才是穩定錨。
+/// prompt 前後帶 0–1s / 0–5s 隨機延遲）。錨定尾端 ASCII `[Y/n]`，
+/// 而且前面不遠處要有「重複登入」：站方別的詢問也用 `[Y/n]`（刪除錯誤嘗試的記錄、播放文字動畫），
+/// 文章內文也可能出現，只看 `[Y/n]` 會替使用者答錯題目。
 ///
 /// 錨定必須 DBCS-aware：`[` `Y` `n` `]` 落在 Big5 trail 範圍（0x40–0x7E），
 /// 裸 byte 搜尋可能從某個雙位元組字的 trail 開始誤配；`/`（0x2F）落在該範圍外，
@@ -55,20 +56,40 @@ public struct DuplicateLoginPromptScanner: Sendable {
 		/// SS3（`ESC O`）：再吃一 byte 結束。
 		case ss3
 
-		/// OSC（`ESC ]`）：吃到 BEL 結束。
+		/// OSC（`ESC ]`）：吃到 BEL 或 `ESC \` 結束；站方的連結序列以後者收尾。
 		case osc
 	}
 
 	/// 錨定 pattern：ASCII `[Y/n]`。
 	private static let pattern: [UInt8] = [0x5B, 0x59, 0x2F, 0x6E, 0x5D]
 
+	/// 詢問裡的「重複登入」（Big5）。
+	private static let subject: [UInt8] = [0xAD, 0xAB, 0xBD, 0xC6, 0xB5, 0x6E, 0xA4, 0x4A]
+
+	/// 往回找「重複登入」的範圍，含 prompt 本身；站方的詢問從「重複登入」到 `]` 共 23 個位元組，
+	/// 多留的 9 個讓措辭微調時仍認得出。
+	private static let recentTextLimit: Int = 32
+
 	/// Big5 trail 合法範圍：0x40–0x7E ∪ 0xA1–0xFE。
 	private static func isValidTrail(_ byte: UInt8) -> Bool {
 		(0x40 ... 0x7E).contains(byte) || (0xA1 ... 0xFE).contains(byte)
 	}
 
+	/// `ESC` 之後的第一個 byte 決定序列型別；`nil`＝兩 byte escape，到此結束。
+	private static func escapeKind(introducedBy byte: UInt8) -> EscapeKind? {
+		switch byte {
+		case 0x5B: .csi
+		case 0x4F: .ss3
+		case 0x5D: .osc
+		default: nil
+		}
+	}
+
 	/// pattern 已比對到的長度。
 	private var matched = 0
+
+	/// 最近收到的文字（不含 escape 序列），用來確認問的是不是重複登入。
+	private var recentText: [UInt8] = []
 
 	/// 持有中的 Big5 lead（等 trail；期間任何 byte 不參與 pattern 比對）。
 	private var pendingLead = false
@@ -86,6 +107,8 @@ public struct DuplicateLoginPromptScanner: Sendable {
 			escape = .pending
 			return
 		}
+		recentText.append(byte)
+		if recentText.count > 1024 { recentText.removeFirst(recentText.count - Self.recentTextLimit) } // 攢多了才丟，不逐 byte 搬動
 		if pendingLead {
 			// 合法 trail → 配對成雙位元組字；非法 trail → 孤 lead 放棄、byte 落回邊界比對。
 			pendingLead = false
@@ -102,22 +125,21 @@ public struct DuplicateLoginPromptScanner: Sendable {
 		matchPattern(byte)
 	}
 
-	/// escape 序列續收：依型別判定結束點（CSI final byte / SS3 一 byte / OSC 到 BEL / 其餘兩 byte）。
+	/// escape 序列續收：依型別判定結束點（CSI final byte / SS3 一 byte / OSC 到 BEL 或 `ESC \` / 其餘兩 byte）。
 	private mutating func continueEscape(_ kind: EscapeKind, byte: UInt8) {
 		switch kind {
 		case .pending:
-			switch byte {
-			case 0x5B: escape = .csi
-			case 0x4F: escape = .ss3
-			case 0x5D: escape = .osc
-			default: escape = nil // 兩 byte escape 到此結束
-			}
+			escape = Self.escapeKind(introducedBy: byte)
 		case .csi:
 			if (0x40 ... 0x7E).contains(byte) { escape = nil } // final byte
 		case .ss3:
 			escape = nil
 		case .osc:
-			if byte == 0x07 { escape = nil } // BEL
+			switch byte {
+			case 0x07: escape = nil // BEL
+			case 0x1B: escape = .pending // 接 `\` 就是收尾；接別的是漏了收尾，從這裡開始新的序列
+			default: break
+			}
 		}
 	}
 
@@ -126,7 +148,8 @@ public struct DuplicateLoginPromptScanner: Sendable {
 		if byte == Self.pattern[matched] {
 			matched += 1
 			if matched == Self.pattern.count {
-				detected = true
+				detected = recentText.suffix(Self.recentTextLimit).contains(Self.subject)
+				matched = 0 // 不是這一題就繼續找
 			}
 		} else {
 			matched = (byte == Self.pattern[0]) ? 1 : 0
