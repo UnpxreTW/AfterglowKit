@@ -12,6 +12,21 @@ Afterglow（跨 Apple 平台原生 PTT client）的引擎套件。
 | `PTTBig5Codec` | Big5-UAO codec：解碼表 + loader + ESC-aware 串流轉碼器（零外部 dep）|
 | `afterglowdata` | dev-time 資料 / 表產生器（executable）|
 
+## 診斷 log
+
+建立引擎時傳入 `diagnosticLog`，就會逐行收到這條連線發生的事；不傳就不記錄。
+
+```swift
+let engine: PTTEngine = .init(deviceIdentifier: "my-device") { line in
+	print(line)
+}
+```
+
+每行是一個 JSON 物件：`elapsed`（從開始連線起算的秒數）、`event`（事件種類）與該事件的內容。
+收到的資料同時有轉碼後的文字（`text`）與原始位元組（`wireBytes`，base64）。送出的按鍵只記類別；
+登入期間的內容，以及出現帳號或密碼的畫面內容不會寫進去，只記 `withheld` 與畫面名稱；其餘畫面都會寫進去，
+請當成私人資料保存。什麼時候停記、怎麼恢復，見 `PTTEngine.init(deviceIdentifier:diagnosticLog:)` 的說明。
+
 ## 開發
 
 ```sh

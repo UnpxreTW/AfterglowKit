@@ -55,33 +55,7 @@ public actor PTTConnectionEngine {
 	/// - Parameter role: 連線角色；決定滿額時的讓位規則。
 	/// - Returns: 活連線（呼叫端負責在轉背景 / 用畢時顯式 `close()`——前景連背景斷）。
 	public func connect(role: PTTConnectionRole) async throws -> PTTConnection {
-		try await makeRoom(for: role)
-		reservedSlots += 1
-		defer { reservedSlots -= 1 }
-		while true { // 閘後重查：等待期間其他連線可能又記了嘗試
-			let delay = gate.requiredDelay(now: clock.now())
-			if delay <= .zero { break }
-			try await clock.sleep(delay)
-		}
-		gate.recordAttempt(at: clock.now())
-		let transport: any PTTTransport
-		do {
-			transport = try await connector.connect(to: configuration.endpoint)
-		} catch {
-			gate.recordRejection(at: clock.now()) // 連不上保守視為被拒（backoff ≥30s、不 hammer）
-			throw error
-		}
-		// swiftformat:disable:next propertyTypes — trailing closure init 會被誤改寫成裸 tuple（formatter 已知誤判）
-		let connection = PTTConnection(
-			transport: transport,
-			role: role,
-			keepaliveInterval: configuration.keepaliveInterval,
-			clock: clock
-		) { [weak self] identifier, reason in
-			await self?.handleClose(identifier: identifier, reason: reason)
-		}
-		slots[connection.identifier] = SlotEntry(connection: connection, openedAt: clock.now())
-		return connection
+		try await connect(role: role) { $0 }
 	}
 
 	/// 短連線便利包裝（CLI / pttdata）：連線 → 執行 → **用完即斷**，不常駐佔 slot。
@@ -106,6 +80,50 @@ public actor PTTConnectionEngine {
 		for connection in open {
 			await connection.close()
 		}
+	}
+
+	// MARK: Package
+
+	/// 與 ``connect(role:)`` 相同，另外讓呼叫端把這一次用的 transport 工廠包一層。
+	///
+	/// 配額與登入頻率限制要全部連線共用一個引擎，工廠因此也只有一份；只屬於某一條連線的處理
+	/// （例如記錄收送的資料）由這裡加上。
+	///
+	/// - Parameters:
+	///   - role: 連線角色；決定滿額時的讓位規則。
+	///   - wrap: 收到引擎的工廠，回傳這次連線要用的工廠。
+	/// - Returns: 活連線。
+	package func connect(
+		role: PTTConnectionRole,
+		wrappingConnector wrap: @Sendable (any PTTTransportConnector) -> any PTTTransportConnector
+	) async throws -> PTTConnection {
+		try await makeRoom(for: role)
+		reservedSlots += 1
+		defer { reservedSlots -= 1 }
+		while true { // 閘後重查：等待期間其他連線可能又記了嘗試
+			let delay = gate.requiredDelay(now: clock.now())
+			if delay <= .zero { break }
+			try await clock.sleep(delay)
+		}
+		gate.recordAttempt(at: clock.now())
+		let transport: any PTTTransport
+		do {
+			transport = try await wrap(connector).connect(to: configuration.endpoint)
+		} catch {
+			gate.recordRejection(at: clock.now()) // 連不上保守視為被拒（backoff ≥30s、不 hammer）
+			throw error
+		}
+		// swiftformat:disable:next propertyTypes — trailing closure init 會被誤改寫成裸 tuple（formatter 已知誤判）
+		let connection = PTTConnection(
+			transport: transport,
+			role: role,
+			keepaliveInterval: configuration.keepaliveInterval,
+			clock: clock
+		) { [weak self] identifier, reason in
+			await self?.handleClose(identifier: identifier, reason: reason)
+		}
+		slots[connection.identifier] = SlotEntry(connection: connection, openedAt: clock.now())
+		return connection
 	}
 
 	/// 建立引擎。

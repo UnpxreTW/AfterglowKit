@@ -47,8 +47,11 @@ public actor PTTEngine {
 		case .closed:
 			throw PTTEngineError.closed
 		}
-		let attempt: Task<PTTConnection, any Error> = .init { [connections, role] in
-			try await connections.connect(role: role)
+		let attempt: Task<PTTConnection, any Error> = .init { [connections, role, diagnosticLog] in
+			try await connections.connect(role: role) { connector in
+				guard let diagnosticLog else { return connector }
+				return LoggingTransportConnector(base: connector, destination: diagnosticLog)
+			}
 		}
 		phase = .connecting(attempt)
 		let result: Result<PTTConnection, any Error> = await withTaskCancellationHandler {
@@ -123,9 +126,26 @@ public actor PTTEngine {
 	///
 	/// 配額已滿時再連線，會關掉同一個行程裡最久沒有流量的那條連線來讓位。
 	///
-	/// - Parameter deviceIdentifier: 區分裝置的識別字串。
-	public init(deviceIdentifier: String) {
-		self.init(deviceIdentifier: deviceIdentifier, connections: Self.sharedConnections)
+	/// 給了 `diagnosticLog` 就把這條連線發生的事寫成文字 log：每件事一行 JSON，含經過秒數、事件種類
+	/// 與內容；收到的資料同時有給人看的文字與原始位元組，可以離線重播。送出的按鍵只記類別。
+	///
+	/// - Important: 登入期間只記發生過什麼與認出的畫面名稱，不記內容。登入之後，畫面上出現帳號、
+	///   登入時輸入過的內容或密碼欄的星號就停記，到站方清除整個畫面為止；送出 `PTTKey.formFeed`
+	///   會讓站方清除並重畫。登入時用退格或方向鍵改過輸入的字，就推不準要擋什麼，這條連線之後
+	///   收到的內容一律不記。
+	///
+	///   其餘畫面照記，信件與私人看板也在內，請當成私人資料保存。
+	///
+	/// - Parameters:
+	///   - deviceIdentifier: 區分裝置的識別字串。
+	///   - diagnosticLog: 收下 log 的每一行（不含換行），依發生順序逐行呼叫；`nil`（預設）表示不記錄。
+	///     存到哪裡由呼叫端決定。
+	public init(deviceIdentifier: String, diagnosticLog: (@Sendable (String) -> Void)? = nil) {
+		self.init(
+			deviceIdentifier: deviceIdentifier,
+			connections: Self.sharedConnections,
+			diagnosticLog: diagnosticLog
+		)
 	}
 
 	// MARK: Lifecycle
@@ -137,10 +157,17 @@ public actor PTTEngine {
 	///   - connections: 負責配額與登入頻率限制的連線引擎。
 	///   - tracksScreen: 連上後要不要由引擎維護畫面並提供 ``session``。開啟時解碼後的輸出改畫進
 	///     引擎自己的終端機，站方對終端機的查詢也由引擎回覆；``decoded`` 不會有內容，連線結束時照樣結束。
-	internal init(deviceIdentifier: String, connections: PTTConnectionEngine, tracksScreen: Bool = false) {
+	///   - diagnosticLog: 收下診斷 log 的每一行；`nil` 表示不記錄。
+	internal init(
+		deviceIdentifier: String,
+		connections: PTTConnectionEngine,
+		tracksScreen: Bool = false,
+		diagnosticLog: (@Sendable (String) -> Void)? = nil
+	) {
 		self.role = .foreground(deviceIdentifier: deviceIdentifier)
 		self.connections = connections
 		self.tracksScreen = tracksScreen
+		self.diagnosticLog = diagnosticLog
 		(self.decoded, self.output) = AsyncStream.makeStream(of: [UInt8].self)
 	}
 
@@ -178,6 +205,9 @@ public actor PTTEngine {
 
 	/// 連上後要不要維護畫面。
 	private let tracksScreen: Bool
+
+	/// 收下診斷 log 的每一行；`nil` 時連線不經過記錄那一層。
+	private let diagnosticLog: (@Sendable (String) -> Void)?
 
 	/// ``decoded`` 的寫入端。
 	private let output: AsyncStream<[UInt8]>.Continuation

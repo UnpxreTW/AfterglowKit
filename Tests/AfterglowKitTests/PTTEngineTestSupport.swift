@@ -49,8 +49,8 @@ internal final class FakeTransport: PTTTransport {
 		continuation.yield(bytes)
 	}
 
-	internal func endStream() {
-		continuation.finish()
+	internal func endStream(throwing error: (any Error)? = nil) {
+		continuation.finish(throwing: error)
 	}
 
 	private struct State {

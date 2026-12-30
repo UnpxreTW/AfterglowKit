@@ -121,6 +121,15 @@ public enum PTTTargetTable {
 		anyKey
 	]
 
+	// MARK: Package
+
+	/// 登入前的帳號提示。偵測字串取自登入前畫面的實際擷取。
+	package static let loginPrompt: PTTScreenTarget = .init(
+		name: "登入提示",
+		patterns: ["請輸入代號"],
+		outcome: .arrived
+	)
+
 	// MARK: Internal
 
 	/// 資源用量超限：站方把連線推到這個畫面，必須退避而非繼續送鍵。
