@@ -55,4 +55,9 @@ public enum PTTSessionError: Error, Equatable {
 	/// 且尚未成功收到過任何一頁——已收到至少一頁時改回傳部分結果並標不完整，
 	/// 不丟這個錯誤（見 ``PTTArticleContent/isComplete``）。
 	case articleReadFailed(board: String, index: Int)
+
+	/// 沒能以指定的文章為界標成已讀：找不到那一篇、站方不接受它當界線，或設定後它仍是未讀。
+	///
+	/// 已經送出設定才失敗時，站方可能已經改了記錄。
+	case markAsReadFailed(board: String, index: Int)
 }
