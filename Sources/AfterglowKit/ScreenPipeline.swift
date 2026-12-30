@@ -44,6 +44,12 @@ internal actor ScreenPipeline {
 
 	// MARK: Internal
 
+	/// 一框更新的開頭標記。
+	internal static let frameStart: PTTByte = .escape(Array("\u{1B}[?2026h".utf8))
+
+	/// 一框更新的結尾標記。
+	internal static let frameEnd: PTTByte = .escape(Array("\u{1B}[?2026l".utf8))
+
 	/// 讀這些畫面、並經送鍵出口操作站方的 Session。
 	internal nonisolated let session: PTTSession
 
@@ -87,12 +93,6 @@ internal actor ScreenPipeline {
 	}
 
 	// MARK: Private
-
-	/// 一框更新的開頭標記。
-	private static let frameStart: PTTByte = .escape(Array("\u{1B}[?2026h".utf8))
-
-	/// 一框更新的結尾標記。
-	private static let frameEnd: PTTByte = .escape(Array("\u{1B}[?2026l".utf8))
 
 	/// 畫面狀態的唯一來源。
 	private let terminal: PTTTerminal
