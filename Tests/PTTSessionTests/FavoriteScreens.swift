@@ -14,9 +14,6 @@ internal enum FavoriteScreens {
 	/// 沒有任何項目的資料夾。
 	internal static let empty: [String] = page(["          --- 空目錄，請按 a 新增或用 y 列出全部看板後按 z 增刪 ---"])
 
-	/// 沒有基本權限的帳號看到的清單：功能列沒有「增加看板」。
-	internal static let withoutPermission: [String] = page([board(1, "Alpha")]).dropLast() + [" 看板列表  (s)找看板"]
-
 	/// 表頭、指定的列、底部功能列組成一頁；列數不足補空白。
 	internal static func page(_ rows: [String]) -> [String] {
 		[
@@ -34,11 +31,6 @@ internal enum FavoriteScreens {
 	/// 一列資料夾。
 	internal static func folder(_ number: Int, _ title: String) -> String {
 		"\(padded(number))   MyFavFolder  目錄 □\(title)"
-	}
-
-	/// 一列分隔線。
-	internal static func separator(_ number: Int) -> String {
-		"\(padded(number))   ------------      ------------------------------------------"
 	}
 
 	/// 編號靠右對齊七欄。
