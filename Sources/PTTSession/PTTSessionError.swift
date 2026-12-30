@@ -47,6 +47,12 @@ public enum PTTSessionError: Error, Equatable {
 	/// 連續重試後仍無法從清單畫面判讀出任何一列文章。
 	case listingParseFailed(String)
 
+	/// 站方列出的不是可以編輯的「我的最愛」；帳號沒有基本權限時會這樣（例如 guest）。
+	case favoritesUnavailable
+
+	/// 連續重試後仍無法從「我的最愛」畫面判讀出任何一列。
+	case favoritesParseFailed
+
 	/// 要求的編號區間不成立（起點小於 1、起點超過 ``PTTSession/maximumStartingIndex``，
 	/// 或起點大於終點）。終點不設上界——請求區間超過看板現有文章是正常用法。
 	case invalidIndexRange
