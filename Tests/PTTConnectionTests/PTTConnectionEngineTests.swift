@@ -255,12 +255,13 @@ private final class PTTConnectionEngineTests {
 		let engine: PTTConnectionEngine = Self.makeEngine(clock: clock, connector: connector)
 		let connection = try await Self.connectAdvancing(engine, role: .foreground(deviceIdentifier: "iphone"), clock: clock)
 		let transport = connector.transports[0]
-		transport.emit([0xB1, 0xA1, 0x3F] + Array("[Y/n] ".utf8)) // Big5 前綴 + prompt
+		let prompt: [UInt8] = [0xAD, 0xAB, 0xBD, 0xC6, 0xB5, 0x6E, 0xA4, 0x4A, 0x3F] + Array("[Y/n] ".utf8)
+		transport.emit(prompt) // 「重複登入」（Big5）+ prompt
 		let answered = await advanceUntil(clock, step: .milliseconds(100)) {
 			transport.sentPayloads.contains(Self.duplicateAnswer)
 		}
 		#expect(answered)
-		transport.emit(Array("[Y/n] ".utf8)) // 第二次出現不再應答
+		transport.emit(prompt) // 第二次出現不再應答
 		_ = await advanceUntil(clock, step: .milliseconds(100), limit: 20) { false }
 		let answers = transport.sentPayloads.filter { $0 == Self.duplicateAnswer }
 		#expect(answers.count == 1)
